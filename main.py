@@ -100,14 +100,9 @@ def ilan_cek(url: str) -> dict:
 
 
 # ——— CV Analiz (mevcut) ———
-def cv_analiz_et(pdf_yolu:str)-> dict: #pdf yolunun tipi string ve döndüreceği de sözlüktür anlamında 
+def cv_analiz_et(pdf_bytes:bytes)-> dict: #pdf yolunun tipi string ve döndüreceği de sözlüktür anlamında 
     
     try:
-        pdf_dosya = pathlib.Path(pdf_yolu)
-
-        if not pdf_dosya.exists(): 
-            return {"hata": "PDF dosyası bulunamadı."}
-        
 
         prompt = """
         Sana bir PDF dosyası gönderiyorum.
@@ -139,7 +134,7 @@ def cv_analiz_et(pdf_yolu:str)-> dict: #pdf yolunun tipi string ve döndüreceğ
             [prompt,
              {
                  "mime_type": "application/pdf",
-                 "data": pdf_dosya.read_bytes()
+                 "data": pdf_bytes
              }
              ]
         ).strip()
@@ -154,14 +149,10 @@ def cv_analiz_et(pdf_yolu:str)-> dict: #pdf yolunun tipi string ve döndüreceğ
 
 
 # ——— CV + İlan Eşleştirme ———
-def cv_ilan_eslestir(pdf_yolu: str, ilan_metni: str) -> dict:
+def cv_ilan_eslestir(pdf_bytes: bytes, ilan_metni: str) -> dict:
     """CV ile iş ilanını karşılaştırıp uyum analizi yapar."""
     try:
-        pdf_dosya = pathlib.Path(pdf_yolu)
-
-        if not pdf_dosya.exists():
-            return {"hata": "PDF dosyası bulunamadı."}
-
+        
         prompt = f"""
         Sana bir CV (PDF) ve bir iş ilanı metni gönderiyorum.
 
@@ -199,7 +190,7 @@ def cv_ilan_eslestir(pdf_yolu: str, ilan_metni: str) -> dict:
             [prompt,
              {
                  "mime_type": "application/pdf",
-                 "data": pdf_dosya.read_bytes()
+                 "data": pdf_bytes
              }
              ]
         ).strip()
@@ -219,19 +210,11 @@ def cv_ilan_eslestir(pdf_yolu: str, ilan_metni: str) -> dict:
 
 async def analiz_endpoint(dosya:UploadFile = File(...)):
     try:
-        #gelen dosyayı geçici olarak kaydet
-        gecici_yol = f"gecici_{dosya.filename}"
-        with open(gecici_yol,"wb") as f:
-            shutil.copyfileobj(dosya.file, f)
-
-
-        sonuc = cv_analiz_et(gecici_yol)    
-        pathlib.Path(gecici_yol).unlink()
-
-        return sonuc
+       pdf_bytes = await dosya.read()
+       sonuc = cv_analiz_et(pdf_bytes)
+       return sonuc
     except Exception as e:
-        return {"hata":f"Beklenmedik bir hata oluştu {str(e)}"}      
-
+        return{"hata":f"beklenmedik bir hata oluştu{e}"}   
 
 # ——— Endpoint: CV + İlan Eşleştirme ———
 @app.post("/eslestir")
@@ -252,16 +235,10 @@ async def eslestir_endpoint(
             if "hata" in sonuc:
                 return sonuc
             ilan_icerigi = sonuc["metin"]
-
-        # CV'yi geçici kaydet
-        gecici_yol = f"gecici_{dosya.filename}"
-        with open(gecici_yol, "wb") as f:
-            shutil.copyfileobj(dosya.file, f)
-
+        
         # Eşleştirme yap
-        sonuc = cv_ilan_eslestir(gecici_yol, ilan_icerigi)
-        pathlib.Path(gecici_yol).unlink()
-
+        pdf_bytes = await dosya.read()
+        sonuc = cv_ilan_eslestir(pdf_bytes, ilan_icerigi)
         return sonuc
 
     except Exception as e:
