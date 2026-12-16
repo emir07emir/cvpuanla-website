@@ -1,7 +1,8 @@
 import os
 import time
 from dotenv import load_dotenv
-import google.generativeai as genai
+import base64
+from google import genai
 import pathlib
 import json
 from fastapi import FastAPI, UploadFile, File, Form
@@ -19,37 +20,41 @@ api_key = os.environ.get("GEMINI_API_KEY")
 if not api_key:
     raise ValueError("GEMINI_API_KEY ortam değişkeni bulunamadı! Lütfen bir .env dosyası oluşturun veya ortam değişkenini ayarlayın.")
 
-genai.configure(api_key=api_key)
-model = genai.GenerativeModel("gemini-2.5-flash")
+client = genai.Client(api_key=api_key)
+MODEL_NAME = "gemini-4-hydrogen"
 
-MAX_RETRIES = 3
-RETRY_DELAY = 60  # saniye
+MAX_RETRIES = 2
+RETRY_DELAY = 3  # saniye
 
 
-def gemini_iste(icerik: list) -> str:
-    """Gemini API'ye istek atar; 429 hatalarında retry uygular."""
+def gemini_iste(prompt: str, pdf_bytes: bytes) -> str:
+    """Güncel Google GenAI Interactions API ile PDF ve prompt gönderir."""
+    pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")
     for deneme in range(MAX_RETRIES):
         try:
-            response = model.generate_content(icerik)
-            return response.text
+            interaction = client.interactions.create(
+                model=MODEL_NAME,
+                input=[
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "document",
+                        "data": pdf_b64,
+                        "mime_type": "application/pdf",
+                    },
+                ],
+                generation_config={"thinking_level": "low"},
+            )
+            return interaction.output_text
         except Exception as e:
             hata_str = str(e)
-            # 429 / quota hatası mı?
             if "429" in hata_str or "quota" in hata_str.lower() or "RESOURCE_EXHAUSTED" in hata_str:
-                # retry_delay saniyesini hatadan okumaya çalış
-                import re
-                eslesen = re.search(r'retry_delay.*?seconds.*?(\d+)', hata_str, re.DOTALL)
-                bekleme = int(eslesen.group(1)) if eslesen else RETRY_DELAY
                 if deneme < MAX_RETRIES - 1:
-                    time.sleep(bekleme + 2)  # +2 güvenlik payı
+                    time.sleep(RETRY_DELAY)
                     continue
-                else:
-                    raise Exception(
-                        f"QUOTA_EXCEEDED: Gemini API ücretsiz kullanım limitiniz doldu. "
-                        f"Lütfen {bekleme} saniye bekleyip tekrar deneyin veya "
-                        f"ücretli plana geçmek için https://ai.dev/rate-limit adresini ziyaret edin."
-                    )
-            raise  # Başka hata ise direkt fırlat
+                raise Exception(
+                    "QUOTA_EXCEEDED: Gemini API kullanım limitiniz doldu. Lütfen biraz bekleyip tekrar deneyin."
+                )
+            raise
 
 app = FastAPI()
 app.add_middleware(
@@ -130,14 +135,7 @@ def cv_analiz_et(pdf_bytes:bytes)-> dict: #pdf yolunun tipi string ve döndürec
         SADECE JSON döndür, başka hiçbir şey yazma.
         """
 
-        ham_metin = gemini_iste(
-            [prompt,
-             {
-                 "mime_type": "application/pdf",
-                 "data": pdf_bytes
-             }
-             ]
-        ).strip()
+        ham_metin = gemini_iste(prompt, pdf_bytes).strip()
         ham_metin = ham_metin.replace("```json", "").replace("```", "").strip()
         return json.loads(ham_metin)  # metni python sözlüğüne çevir(dict)
     except FileNotFoundError:
@@ -186,14 +184,7 @@ def cv_ilan_eslestir(pdf_bytes: bytes, ilan_metni: str) -> dict:
         SADECE JSON döndür, başka hiçbir şey yazma.
         """
 
-        ham_metin = gemini_iste(
-            [prompt,
-             {
-                 "mime_type": "application/pdf",
-                 "data": pdf_bytes
-             }
-             ]
-        ).strip()
+        ham_metin = gemini_iste(prompt, pdf_bytes).strip()
         ham_metin = ham_metin.replace("```json", "").replace("```", "").strip()
         return json.loads(ham_metin)
 
