@@ -21,40 +21,35 @@ if not api_key:
     raise ValueError("GEMINI_API_KEY ortam değişkeni bulunamadı! Lütfen bir .env dosyası oluşturun veya ortam değişkenini ayarlayın.")
 
 client = genai.Client(api_key=api_key)
-MODEL_NAME = "gemini-4-hydrogen"
-
-MAX_RETRIES = 2
-RETRY_DELAY = 3  # saniye
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 
 def gemini_iste(prompt: str, pdf_bytes: bytes) -> str:
     """Güncel Google GenAI Interactions API ile PDF ve prompt gönderir."""
+    baslangic = time.time()
+    print(f"[GEMINI] İstek başlatılıyor | model={MODEL_NAME} | pdf_boyut={len(pdf_bytes)} byte", flush=True)
     pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")
-    for deneme in range(MAX_RETRIES):
-        try:
-            interaction = client.interactions.create(
-                model=MODEL_NAME,
-                input=[
-                    {"type": "text", "text": prompt},
-                    {
-                        "type": "document",
-                        "data": pdf_b64,
-                        "mime_type": "application/pdf",
-                    },
-                ],
-                generation_config={"thinking_level": "low"},
-            )
-            return interaction.output_text
-        except Exception as e:
-            hata_str = str(e)
-            if "429" in hata_str or "quota" in hata_str.lower() or "RESOURCE_EXHAUSTED" in hata_str:
-                if deneme < MAX_RETRIES - 1:
-                    time.sleep(RETRY_DELAY)
-                    continue
-                raise Exception(
-                    "QUOTA_EXCEEDED: Gemini API kullanım limitiniz doldu. Lütfen biraz bekleyip tekrar deneyin."
-                )
-            raise
+    try:
+        interaction = client.interactions.create(
+            model=MODEL_NAME,
+            input=[
+                {"type": "text", "text": prompt},
+                {
+                    "type": "document",
+                    "data": pdf_b64,
+                    "mime_type": "application/pdf",
+                },
+            ],
+            generation_config={"thinking_level": "minimal"},
+            timeout=30.0,
+        )
+        sure = round(time.time() - baslangic, 2)
+        print(f"[GEMINI] Başarılı yanıt alındı | sure={sure}s", flush=True)
+        return interaction.output_text
+    except Exception as e:
+        sure = round(time.time() - baslangic, 2)
+        print(f"[GEMINI] HATA ({sure}s): {e}", flush=True)
+        raise
 
 app = FastAPI()
 app.add_middleware(
